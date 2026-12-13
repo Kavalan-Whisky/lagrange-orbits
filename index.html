@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>拉格朗日點與暈軌道 — CR3BP 有效位勢與零速度曲線模擬</title>
+<meta name="description" content="圓形限制性三體問題（CR3BP）：L1–L5 位置、有效位勢、雅可比常數、零速度曲線與 halo／Lissajous 軌道即時積分模擬。">
+<style>
+:root{--bg:#070b16;--card:#101830;--card2:#0c1226;--ink:#e8ecf8;--mut:#9aa7c7;--acc:#ffb347;--acc2:#57c7ff;--good:#5ee08a;--bad:#ff7a7a;--line:#26315a}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 700px at 15% -10%,#14264d 0,var(--bg) 55%);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.55}
+.wrap{max-width:1080px;margin:0 auto;padding:16px 14px 40px}
+h1{font-size:1.55rem;margin:.2em 0 .1em}
+h2{font-size:1.12rem;margin:1.1em 0 .45em;color:var(--acc)}
+.sub{color:var(--mut);margin:.1em 0 1em}
+.card{background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{background:#1a2450;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:7px 13px;cursor:pointer;font-size:.92rem}
+button:hover{border-color:var(--acc2)}
+button.on{background:var(--acc);color:#1a1200;border-color:var(--acc);font-weight:700}
+label.ctl{display:block;margin:12px 0 2px;font-size:.95rem}
+label.ctl b{color:var(--acc2)}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+canvas{width:100%;height:auto;display:block;background:#05080f;border:1px solid var(--line);border-radius:10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:#0a1024;border:1px solid var(--line);border-radius:10px;padding:10px}
+.stat .k{color:var(--mut);font-size:.8rem}
+.stat .v{font-size:1.12rem;font-weight:700;margin-top:2px}
+.stat .u{color:var(--mut);font-size:.8rem;font-weight:400}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:right}
+th:first-child,td:first-child{text-align:left}
+.note{color:var(--mut);font-size:.88rem}
+.formula{background:#0a1024;border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88rem;overflow-x:auto;white-space:nowrap}
+.good{color:var(--good)} .bad{color:var(--bad)}
+footer{color:var(--mut);font-size:.85rem;border-top:1px solid var(--line);margin-top:26px;padding-top:14px}
+@media(max-width:560px){h1{font-size:1.3rem}table{font-size:.82rem}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>🌗 拉格朗日點與暈軌道</h1>
+<p class="sub">圓形限制性三體問題（CR3BP）：兩個主天體繞共同質心圓軌道運動，一顆無質量太空船在旋轉座標系中有五個平衡點 L1–L5。JWST 住在日–地 L2、SOHO 在日–地 L1、鵲橋在地–月 L2 暈軌道、特洛伊小行星群聚在木星 L4/L5——這頁把背後的數學全部攤開來算。</p>
+
+<div class="card">
+<h2 style="margin-top:0">① 選擇系統（質量參數 μ = m₂/(m₁+m₂)）</h2>
+<div class="row" id="sysBtns"></div>
+<label class="ctl">μ（對數軸）：<b id="muVal"></b></label>
+<input type="range" id="muSlider" min="-6" max="-0.301" step="0.001" value="-1.915">
+<p class="note" id="muNote"></p>
+</div>
+
+<div class="card">
+<h2 style="margin-top:0">② 零速度曲線：雅可比常數 C 決定你能去哪裡</h2>
+<canvas id="map" width="920" height="700" aria-label="零速度曲線與禁止區地圖"></canvas>
+<label class="ctl">雅可比常數 C：<b id="cVal"></b></label>
+<input type="range" id="cSlider" step="0.0005">
+<div class="row" id="cSnap"></div>
+<p id="regime" style="font-size:1.02rem"></p>
+<p class="note">旋轉座標系中 C = 2Ω − v² 是唯一守恆量（Ω 為有效位勢）。<b>灰紅色 = 禁止區</b>（2Ω &lt; C，速度平方會變負數，物理上到不了）；藍色亮度 ∝ 當地可用速率 √(2Ω−C)。拖動 C：C 越小（能量越高），L1、L2、L3 的「瓶頸」依序打開，最後連 L4/L5 周圍的禁止島也消失。低能量軌道設計（Genesis、Artemis 的 NRHO 等）正是利用這些瓶頸與不變流形省燃料。</p>
+</div>
+
+<div class="card">
+<h2 style="margin-top:0">③ 五個拉格朗日點（即時求解）</h2>
+<table id="lTable">
+<thead><tr><th>點</th><th>x</th><th>y</th><th>C 值</th><th>距 m₂</th><th>線性穩定性</th></tr></thead>
+<tbody></tbody>
+</table>
+<p class="note">共線點 L1/L2/L3 由五次方程 Ω<sub>x</sub>(x,0)=0 二分法求根；L4/L5 解析解 (½−μ, ±√3/2)，與兩主天體構成正三角形。穩定性由線性化特徵方程 λ⁴+(4−Ω<sub>xx</sub>−Ω<sub>yy</sub>)λ²+(Ω<sub>xx</sub>Ω<sub>yy</sub>−Ω<sub>xy</sub>²)=0 判定；L4/L5 穩定的充要條件是 μ &lt; μ<sub>crit</sub> = (1−√(23/27))/2 ≈ 0.03852——把 μ 拉到 0.5（等質量雙星）看它們變不穩定。共線點永遠不穩定（鞍點），所以 JWST 需要定期噴射修正（station-keeping），但正因如此，進出 L2 的流形管道也讓低能量轉移成為可能。</p>
+<h2>有效位勢沿 x 軸剖面 2Ω(x, 0)</h2>
+<canvas id="profile" width="920" height="340" aria-label="有效位勢剖面圖"></canvas>
+<p class="note">水平線 = 目前 C。曲線在 L1/L2/L3 處的局部極值就是瓶頸高度：C 低於該值，通道打開。兩主天體處位勢 → ∞（圖表已截斷）。</p>
+</div>
+
+<div class="card">
+<h2 style="margin-top:0">④ 暈軌道 / Lissajous 軌道即時積分（RK4）</h2>
+<div class="row" id="orbitBtns"></div>
+<canvas id="orbit" width="920" height="560" aria-label="暈軌道三維投影動畫" style="margin-top:10px"></canvas>
+<div class="row" style="margin-top:10px">
+<button id="playBtn" class="on">⏸ 暫停</button>
+<label class="note">視角方位 <input type="range" id="azim" min="-180" max="180" step="1" value="-35" style="width:130px;vertical-align:middle"></label>
+<label class="note"><input type="checkbox" id="pert"> 加上 10⁻⁴ 微擾（橘線）看不穩定發散</label>
+</div>
+<label class="ctl">初始 z 振幅倍率：<b id="zVal"></b>×</label>
+<input type="range" id="zScale" min="0" max="2" step="0.05" value="1">
+<div class="grid" id="orbitStats" style="margin-top:10px"></div>
+<p class="note"><b>暈軌道（halo）</b>是面內與面外振盪頻率鎖定成 1:1 的週期軌道，從地球看太空船繞著拉格朗日點畫圈（不被月球／太陽遮擋）；頻率未鎖定時則是準週期的 <b>Lissajous 軌道</b>。本頁初始條件為教學用近似值、<b>未經微分修正（differential correction）</b>，積分夠久會逐漸漂移——這正是共線點不穩定性的真實展現，也是任務需要 station-keeping 的原因。z 倍率拉到 0 就變成平面 Lyapunov 軌道。</p>
+</div>
+
+<div class="card">
+<h2 style="margin-top:0">⑤ 公式速覽（正規化單位：距離 = 主天體間距，週期 = 2π）</h2>
+<div class="formula">Ω(x,y,z) = (x²+y²)/2 + (1−μ)/r₁ + μ/r₂，　r₁²=(x+μ)²+y²+z²，　r₂²=(x−1+μ)²+y²+z²</div>
+<div class="formula">ẍ − 2ẏ = Ω_x，　ÿ + 2ẋ = Ω_y，　z̈ = Ω_z　（科氏力項 ±2）</div>
+<div class="formula">C = 2Ω − (ẋ²+ẏ²+ż²) = 常數（雅可比積分）　　L4/L5 穩定 ⇔ μ &lt; (1−√(23/27))/2 ≈ 0.03852</div>
+<h2>簡化與假設（誠實標示）</h2>
+<ul class="note">
+<li><b>CR3BP 理想化</b>：兩主天體假設圓軌道、太空船無質量；真實系統有軌道離心率（月球 e≈0.055）、太陽輻射壓、其他天體攝動，任務設計需更高保真模型。</li>
+<li>暈軌道初始條件為近似教學值，未經微分修正求解真週期軌道；長時間積分會漂移／逃逸，屬模型內真實行為而非程式錯誤。</li>
+<li>零速度曲線圖為 z=0 平面切片；三維零速度曲面在 z≠0 時形狀不同。</li>
+<li>系統距離／週期換算用平均值（地月 384,400 km / 27.32 天等）。</li>
+</ul>
+</div>
+
+<footer>
+免責聲明：本頁為教育用途的互動模擬，採圓形限制性三體問題（CR3BP）理想化模型，數值僅供理解拉格朗日點與暈軌道原理，<b>不可用於真實太空任務設計或導航</b>。
+</footer>
+</div>
+
+<script>
+"use strict";
+/* ================= CR3BP 核心數學 =================
+   正規化：主天體間距=1、總質量=1、角速度=1（週期 2π）。
+   m1 位於 (-μ,0,0)，m2 位於 (1-μ,0,0)。 */
+var MU_CRIT = (1-Math.sqrt(23/27))/2;   /* ≈0.0385209，L4/L5 穩定上限 */
+
+function omega(x,y,z,mu){
+  var r1=Math.hypot(x+mu,y,z), r2=Math.hypot(x-1+mu,y,z);
+  return (x*x+y*y)/2 + (1-mu)/r1 + mu/r2;
+}
+function jacobi(s,mu){
+  return 2*omega(s[0],s[1],s[2],mu) - (s[3]*s[3]+s[4]*s[4]+s[5]*s[5]);
+}
+function deriv(s,mu){
+  var x=s[0],y=s[1],z=s[2];
+  var r1=Math.hypot(x+mu,y,z), r2=Math.hypot(x-1+mu,y,z);
+  var a1=(1-mu)/(r1*r1*r1), a2=mu/(r2*r2*r2);
+  return [s[3],s[4],s[5],
+          x + 2*s[4] - a1*(x+mu) - a2*(x-1+mu),
+          y - 2*s[3] - a1*y - a2*y,
+          -a1*z - a2*z];
+}
+function rk4Step(s,dt,mu){
+  var k1=deriv(s,mu), i;
+  var s2=s.map(function(v,j){return v+dt/2*k1[j];}), k2=deriv(s2,mu);
+  var s3=s.map(function(v,j){return v+dt/2*k2[j];}), k3=deriv(s3,mu);
+  var s4=s.map(function(v,j){return v+dt*k3[j];}),   k4=deriv(s4,mu);
+  return s.map(function(v,j){return v+dt/6*(k1[j]+2*k2[j]+2*k3[j]+k4[j]);});
+}
+function integrate(s0,mu,T,dt){
+  dt=dt||0.001;
+  var s=s0.slice(), steps=Math.round(T/dt), pts=[s.slice()];
+  for(var i=0;i<steps;i++){ s=rk4Step(s,dt,mu); pts.push(s.slice()); }
+  return {end:s, points:pts, C0:jacobi(s0,mu), C1:jacobi(s,mu), dt:dt};
+}
+/* 共線點：Ω_x(x,0,0)=0 二分法 */
+function collinearF(x,mu){
+  return x - (1-mu)*(x+mu)/Math.pow(Math.abs(x+mu),3)
+           - mu*(x-1+mu)/Math.pow(Math.abs(x-1+mu),3);
+}
+function bisect(a,b,mu){
+  var fa=collinearF(a,mu);
+  for(var i=0;i<200;i++){
+    var m=(a+b)/2, fm=collinearF(m,mu);
+    if(fa*fm<=0) b=m; else { a=m; fa=fm; }
+  }
+  return (a+b)/2;
+}
+function lagrangePoints(mu){
+  var eps=1e-9;
+  var pts={
+    L1:{x:bisect(-mu+eps, 1-mu-eps, mu), y:0},
+    L2:{x:bisect(1-mu+eps, 3, mu), y:0},
+    L3:{x:bisect(-3, -mu-eps, mu), y:0},
+    L4:{x:0.5-mu, y: Math.sqrt(3)/2},
+    L5:{x:0.5-mu, y:-Math.sqrt(3)/2}
+  };
+  Object.keys(pts).forEach(function(k){
+    var p=pts[k];
+    p.C=jacobi([p.x,p.y,0,0,0,0],mu);
+    p.distM2=Math.hypot(p.x-(1-mu),p.y);
+    p.distM1=Math.hypot(p.x+mu,p.y);
+    p.stab=stability(mu,p.x,p.y);
+  });
+  return pts;
+}
+/* Ω 的二階偏導（z=0）與線性穩定性 */
+function hessian(mu,x,y){
+  var dx1=x+mu, dx2=x-1+mu;
+  var r1=Math.hypot(dx1,y), r2=Math.hypot(dx2,y);
+  var c1=(1-mu)/Math.pow(r1,3), c2=mu/Math.pow(r2,3);
+  var d1=3*(1-mu)/Math.pow(r1,5), d2=3*mu/Math.pow(r2,5);
+  return {
+    xx:1-c1-c2 + d1*dx1*dx1 + d2*dx2*dx2,
+    yy:1-c1-c2 + d1*y*y + d2*y*y,
+    xy:d1*dx1*y + d2*dx2*y,
+    zz:-(c1+c2)
+  };
+}
+function stability(mu,x,y){
+  var H=hessian(mu,x,y);
+  var B=4-H.xx-H.yy, D=H.xx*H.yy-H.xy*H.xy;
+  var disc=B*B-4*D;
+  var res={H:H, B:B, D:D, verticalFreq:Math.sqrt(-H.zz), stable:false,
+           growthRate:0, freqs:[], kind:""};
+  if(disc<0){ /* s=λ² 為複數 → 螺旋不穩定 */
+    var re=-B/2, im=Math.sqrt(-disc)/2;
+    var mod=Math.hypot(re,im);
+    res.growthRate=Math.sqrt((mod+re)/2);
+    res.kind="螺旋不穩定";
+    return res;
+  }
+  var sq=Math.sqrt(disc);
+  var s1=(-B+sq)/2, s2=(-B-sq)/2;
+  [s1,s2].forEach(function(s){
+    if(s>0) res.growthRate=Math.max(res.growthRate,Math.sqrt(s));
+    else res.freqs.push(Math.sqrt(-s));
+  });
+  res.stable = (s1<0 && s2<0);
+  res.kind = res.stable ? "線性穩定（中心）" :
+             (res.freqs.length? "鞍-中心不穩定" : "鞍點不穩定");
+  res.s1=s1; res.s2=s2;
+  return res;
+}
+/* C 區間 → 零速度曲線拓撲 */
+function regime(C,pts){
+  if(C>pts.L1.C) return {id:0,text:"C > C(L1)：三個孤立允許區——m₁ 周圍、m₂ 周圍、外圍環帶互不相通。太空船被困在出發的那一區。"};
+  if(C>pts.L2.C) return {id:1,text:"C(L2) < C < C(L1)：L1 瓶頸打開！m₁ 與 m₂ 之間可以低能量往返，但仍出不去外圍。"};
+  if(C>pts.L3.C) return {id:2,text:"C(L3) < C < C(L2)：L2 瓶頸也打開——可以從 m₂ 外側逃逸到外圍（或從外圍進入），JWST 類軌道就在這區。"};
+  if(C>pts.L4.C) return {id:3,text:"C(L4) < C < C(L3)：L3 通道打開，只剩 L4/L5 周圍兩座禁止島（特洛伊小行星就住在島邊的蝌蚪軌道）。"};
+  return {id:4,text:"C < C(L4)：禁止區完全消失，整個平面都可達（能量高到零速度曲線不存在）。"};
+}
+
+/* ================= 系統與軌道預設 ================= */
+var SYSTEMS=[
+ {id:"em", label:"地–月", mu:0.01215, distKm:384400, periodDays:27.32, m1:"地球", m2:"月球"},
+ {id:"se", label:"日–地", mu:3.003e-6, distKm:149597870.7, periodDays:365.25, m1:"太陽", m2:"地球"},
+ {id:"sj", label:"日–木", mu:9.537e-4, distKm:778.5e6, periodDays:4332.6, m1:"太陽", m2:"木星"},
+ {id:"st", label:"土星–土衛六", mu:2.37e-4, distKm:1221870, periodDays:15.945, m1:"土星", m2:"土衛六"},
+ {id:"eq", label:"等質量雙星 μ=0.5", mu:0.5, distKm:1, periodDays:2*Math.PI, m1:"m₁", m2:"m₂"}
+];
+var ORBITS=[
+ {id:"emL1", label:"地–月 L1 暈軌道", sys:"em", point:"L1", dx:0.02, dy:0, z0:0.02, vy:-0.09, T:14, center:[0.92,0], viewR:0.30},
+ {id:"emL2", label:"地–月 L2 暈軌道（鵲橋型）", sys:"em", point:"L2", dx:0.01, dy:0, z0:0.015, vy:-0.06, T:14, center:[1.10,0], viewR:0.32},
+ {id:"seL1", label:"日–地 L1 Lissajous（SOHO 型）", sys:"se", point:"L1", dx:0.002, dy:0, z0:0.001, vy:-0.007, T:16, center:[0.995,0], viewR:0.013},
+ {id:"emL4", label:"地–月 L4 蝌蚪軌道", sys:"em", point:"L4", dx:0.03, dy:-0.02, z0:0.01, vy:0, T:40, center:null, viewR:0.20}
+];
+
+/* ================= UI 狀態 ================= */
+var state={sys:SYSTEMS[0], mu:0.01215, C:null, orbit:ORBITS[0], zScale:1,
+           playing:true, phase:0, azim:-35, pert:false};
+var traj=null, trajPert=null, orbitIC=null;
+function $(id){return document.getElementById(id);}
+function fmt(x,d){return x.toLocaleString("zh-Hant",{minimumFractionDigits:d,maximumFractionDigits:d});}
+function fmtKm(km){
+  if(km>=1e6) return fmt(km/1e6,3)+" 百萬 km";
+  if(km>=1000) return fmt(km,0)+" km";
+  return fmt(km,1)+" km";
+}
+
+var sysBtns=$("sysBtns");
+SYSTEMS.forEach(function(s){
+  var b=document.createElement("button"); b.textContent=s.label+" μ="+s.mu; b.dataset.id=s.id;
+  b.onclick=function(){ setSystem(s); };
+  sysBtns.appendChild(b);
+});
+var orbitBtns=$("orbitBtns");
+ORBITS.forEach(function(o){
+  var b=document.createElement("button"); b.textContent=o.label; b.dataset.id=o.id;
+  b.onclick=function(){
+    state.orbit=o;
+    var sys=SYSTEMS.filter(function(s){return s.id===o.sys;})[0];
+    setSystem(sys,true);
+  };
+  orbitBtns.appendChild(b);
+});
+function setSystem(s,keepOrbit){
+  state.sys=s; state.mu=s.mu;
+  $("muSlider").value=Math.log10(s.mu);
+  var pts=lagrangePoints(s.mu);
+  state.C=pts.L1.C-0.004;             /* 預設：L1 瓶頸剛打開 */
+  if(!keepOrbit){
+    var match=ORBITS.filter(function(o){return o.sys===s.id;})[0];
+    if(match) state.orbit=match;
+  }
+  syncAll();
+}
+$("muSlider").oninput=function(){
+  state.mu=Math.pow(10,+this.value);
+  state.sys=null;
+  var pts=lagrangePoints(state.mu);
+  if(state.C===null||state.C>pts.L1.C+0.12||state.C<pts.L4.C-0.08) state.C=pts.L1.C-0.004;
+  syncAll();
+};
+$("cSlider").oninput=function(){ state.C=+this.value; syncMap(); };
+$("zScale").oninput=function(){ state.zScale=+this.value; $("zVal").textContent=fmt(state.zScale,2); buildTraj(); };
+$("azim").oninput=function(){ state.azim=+this.value; };
+$("pert").onchange=function(){ state.pert=this.checked; };
+$("playBtn").onclick=function(){
+  state.playing=!state.playing;
+  this.textContent=state.playing?"⏸ 暫停":"▶ 播放";
+  this.classList.toggle("on",state.playing);
+};
+
+function syncAll(){
+  Array.prototype.forEach.call(sysBtns.children,function(b){
+    b.classList.toggle("on",!!state.sys&&b.dataset.id===state.sys.id);
+  });
+  Array.prototype.forEach.call(orbitBtns.children,function(b){
+    b.classList.toggle("on",b.dataset.id===state.orbit.id);
+  });
+  var mu=state.mu, pts=lagrangePoints(mu);
+  $("muVal").textContent=mu<0.001?mu.toExponential(3):fmt(mu,5);
+  $("muNote").innerHTML="μ<sub>crit</sub> ≈ "+fmt(MU_CRIT,5)+"：目前 μ "+(mu<MU_CRIT?
+    '<span class="good">小於臨界值 → L4/L5 線性穩定</span>（特洛伊天體得以長期群聚）':
+    '<span class="bad">大於臨界值 → L4/L5 也不穩定</span>（等質量雙星沒有穩定的特洛伊區）')+
+    (state.sys? "。系統："+state.sys.m1+"–"+state.sys.m2+"，間距 "+fmtKm(state.sys.distKm)+"，週期 "+fmt(state.sys.periodDays,2)+" 天。":"（自訂 μ，距離換算以目前系統尺度為準或略過）");
+  var cs=$("cSlider");
+  cs.min=pts.L4.C-0.08; cs.max=pts.L1.C+0.12;
+  if(state.C===null) state.C=pts.L1.C-0.004;
+  state.C=Math.max(+cs.min,Math.min(+cs.max,state.C));
+  cs.value=state.C;
+  var snap=$("cSnap"); snap.innerHTML="";
+  ["L1","L2","L3","L4"].forEach(function(k){
+    var b=document.createElement("button");
+    b.textContent="C = C("+k+") = "+fmt(pts[k].C,4);
+    b.onclick=function(){ state.C=pts[k].C; $("cSlider").value=state.C; syncMap(); };
+    snap.appendChild(b);
+  });
+  /* L 點表格 */
+  var distKm=state.sys?state.sys.distKm:null;
+  var periodDays=state.sys?state.sys.periodDays:null;
+  $("lTable").querySelector("tbody").innerHTML=["L1","L2","L3","L4","L5"].map(function(k){
+    var p=pts[k], st=p.stab, stabTxt;
+    if(st.stable){
+      stabTxt='<span class="good">穩定</span>，振盪週期 '+
+        st.freqs.map(function(f){return fmt(2*Math.PI/f,2);}).join(" / ")+" TU";
+    }else{
+      var efold=1/st.growthRate;
+      stabTxt='<span class="bad">不穩定</span>，e-folding '+fmt(efold,2)+" TU"+
+        (periodDays? "（≈"+fmt(efold*periodDays/(2*Math.PI),1)+" 天）":"");
+    }
+    return "<tr><td><b>"+k+"</b></td><td>"+fmt(p.x,6)+"</td><td>"+fmt(p.y,6)+"</td><td>"+
+      fmt(p.C,6)+"</td><td>"+(distKm?fmtKm(p.distM2*distKm):fmt(p.distM2,4))+
+      "</td><td>"+stabTxt+"</td></tr>";
+  }).join("");
+  buildTraj();
+  syncMap();
+}
+
+/* ================= 零速度曲線地圖 ================= */
+var map=$("map"), mctx=map.getContext&&map.getContext("2d");
+var VIEW={x0:-1.38,x1:1.38,y0:-1.05,y1:1.05};
+function syncMap(){
+  var mu=state.mu, pts=lagrangePoints(mu);
+  $("cVal").textContent=fmt(state.C,4);
+  $("regime").textContent=regime(state.C,pts).text;
+  drawMap(pts); drawProfile(pts);
+}
+function drawMap(pts){
+  if(!mctx)return;
+  var W=map.width,H=map.height,mu=state.mu,C=state.C;
+  var gw=276,gh=210;
+  var off=document.createElement("canvas"); off.width=gw; off.height=gh;
+  var octx=off.getContext&&off.getContext("2d");
+  if(!octx)return;
+  var img=octx.createImageData(gw,gh);
+  for(var j=0;j<gh;j++){
+    var y=VIEW.y1-(VIEW.y1-VIEW.y0)*(j+0.5)/gh;
+    for(var i=0;i<gw;i++){
+      var x=VIEW.x0+(VIEW.x1-VIEW.x0)*(i+0.5)/gw;
+      var idx=(j*gw+i)*4;
+      var r1=Math.hypot(x+mu,y), r2=Math.hypot(x-1+mu,y);
+      var val=2*omega(x,y,0,mu)-C;
+      if(r1<0.012||r2<0.012){ img.data[idx]=255;img.data[idx+1]=220;img.data[idx+2]=150; }
+      else if(val<0){ /* 禁止區 */
+        var sh=34+Math.min(40,-val*160);
+        img.data[idx]=sh+26; img.data[idx+1]=sh*0.55; img.data[idx+2]=sh*0.7;
+      }else{
+        var v=Math.sqrt(val);
+        var t=Math.min(1,v/0.85);
+        img.data[idx]=8+30*t; img.data[idx+1]=26+90*t; img.data[idx+2]=58+150*t;
+      }
+      img.data[idx+3]=255;
+    }
+  }
+  octx.putImageData(img,0,0);
+  mctx.imageSmoothingEnabled=true;
+  mctx.clearRect(0,0,W,H);
+  mctx.drawImage(off,0,0,W,H);
+  function X(x){return (x-VIEW.x0)/(VIEW.x1-VIEW.x0)*W;}
+  function Y(y){return (VIEW.y1-y)/(VIEW.y1-VIEW.y0)*H;}
+  /* 主天體 */
+  var sys=state.sys;
+  [[-mu,sys?sys.m1:"m₁","#ffd27a"],[1-mu,sys?sys.m2:"m₂","#9ad1ff"]].forEach(function(m){
+    mctx.fillStyle=m[2]; mctx.beginPath(); mctx.arc(X(m[0]),Y(0),7,0,7); mctx.fill();
+    mctx.strokeStyle="#fff"; mctx.lineWidth=1.2; mctx.stroke();
+    mctx.fillStyle="#e8ecf8"; mctx.font="15px system-ui"; mctx.textAlign="center";
+    mctx.fillText(m[1],X(m[0]),Y(0)+24);
+  });
+  /* L 點 */
+  mctx.font="bold 16px system-ui";
+  ["L1","L2","L3","L4","L5"].forEach(function(k){
+    var p=pts[k];
+    mctx.strokeStyle="#ffb347"; mctx.lineWidth=2;
+    mctx.beginPath();
+    mctx.moveTo(X(p.x)-7,Y(p.y)); mctx.lineTo(X(p.x)+7,Y(p.y));
+    mctx.moveTo(X(p.x),Y(p.y)-7); mctx.lineTo(X(p.x),Y(p.y)+7);
+    mctx.stroke();
+    mctx.fillStyle="#ffb347"; mctx.textAlign="left";
+    mctx.fillText(k,X(p.x)+10,Y(p.y)-8);
+  });
+  mctx.fillStyle="#9aa7c7"; mctx.font="13px system-ui"; mctx.textAlign="left";
+  mctx.fillText("旋轉座標系（隨兩主天體一起轉）｜灰紅=禁止區｜C="+fmt(C,4),12,20);
+}
+
+/* ================= 位勢剖面 ================= */
+var prof=$("profile"), pctx=prof.getContext&&prof.getContext("2d");
+function drawProfile(pts){
+  if(!pctx)return;
+  var W=prof.width,H=prof.height,padL=54,padR=16,padT=16,padB=36,mu=state.mu;
+  var yLo=pts.L4.C-0.10, yHi=pts.L1.C+0.28;
+  function X(x){return padL+(x-VIEW.x0)/(VIEW.x1-VIEW.x0)*(W-padL-padR);}
+  function Y(v){return H-padB-(v-yLo)/(yHi-yLo)*(H-padT-padB);}
+  pctx.clearRect(0,0,W,H);
+  pctx.strokeStyle="#26315a"; pctx.fillStyle="#9aa7c7"; pctx.font="12px system-ui"; pctx.lineWidth=1;
+  for(var v=Math.ceil(yLo*10)/10;v<yHi;v+=0.1){
+    pctx.beginPath();pctx.moveTo(padL,Y(v));pctx.lineTo(W-padR,Y(v));pctx.stroke();
+    pctx.textAlign="right";pctx.fillText(fmt(v,1),padL-6,Y(v)+4);
+  }
+  [-1,-0.5,0,0.5,1].forEach(function(x){
+    pctx.textAlign="center";pctx.fillText(fmt(x,1),X(x),H-padB+18);
+  });
+  pctx.fillText("x（正規化）",(padL+W-padR)/2,H-4);
+  /* 2Ω 曲線（避開主天體奇點） */
+  pctx.strokeStyle="#57c7ff"; pctx.lineWidth=2.2; pctx.beginPath();
+  var started=false;
+  for(var i=0;i<=700;i++){
+    var x=VIEW.x0+(VIEW.x1-VIEW.x0)*i/700;
+    if(Math.abs(x+mu)<0.008||Math.abs(x-1+mu)<0.008){started=false;continue;}
+    var val=Math.min(2*omega(x,0,0,mu),yHi+0.05);
+    if(!started){pctx.moveTo(X(x),Y(val));started=true;}
+    else pctx.lineTo(X(x),Y(val));
+  }
+  pctx.stroke();
+  /* C 水平線 */
+  pctx.strokeStyle="#ffb347"; pctx.setLineDash([7,5]); pctx.lineWidth=2;
+  pctx.beginPath();pctx.moveTo(padL,Y(state.C));pctx.lineTo(W-padR,Y(state.C));pctx.stroke();
+  pctx.setLineDash([]);
+  pctx.fillStyle="#ffb347";pctx.textAlign="left";
+  pctx.fillText("C = "+fmt(state.C,4),padL+8,Y(state.C)-8);
+  /* L1/L2/L3 標記 */
+  pctx.font="bold 14px system-ui";
+  ["L1","L2","L3"].forEach(function(k){
+    var p=pts[k];
+    pctx.fillStyle="#ffb347";pctx.beginPath();pctx.arc(X(p.x),Y(p.C),4.5,0,7);pctx.fill();
+    pctx.textAlign="center";pctx.fillText(k,X(p.x),Y(p.C)-12);
+  });
+}
+
+/* ================= 軌道積分與動畫 ================= */
+function buildTraj(){
+  var o=state.orbit, mu=state.mu;
+  var pts=lagrangePoints(mu), base=pts[o.point];
+  orbitIC=[base.x+o.dx, base.y+o.dy, o.z0*state.zScale, 0, o.vy, 0];
+  traj=integrate(orbitIC,mu,o.T,0.001);
+  var icP=orbitIC.slice(); icP[3]+=1e-4;
+  trajPert=integrate(icP,mu,o.T,0.001);
+  state.phase=0;
+}
+var orb=$("orbit"), octx=orb.getContext&&orb.getContext("2d");
+function drawOrbit(idx){
+  if(!octx||!traj)return;
+  var W=orb.width,H=orb.height,o=state.orbit,mu=state.mu;
+  var pts=lagrangePoints(mu), base=pts[o.point];
+  var center=o.center||[base.x,base.y];
+  var scale=(Math.min(W,H)/2-30)/o.viewR;
+  var az=state.azim*Math.PI/180, el=50*Math.PI/180;
+  var ca=Math.cos(az),sa=Math.sin(az),ce=Math.cos(el),se=Math.sin(el);
+  function proj(p){
+    var x=p[0]-center[0],y=p[1]-center[1],z=p[2];
+    var X=x*ca-y*sa, Y=x*sa+y*ca;
+    return [W/2+X*scale, H/2-(Y*ce+z*se)*scale];
+  }
+  octx.clearRect(0,0,W,H);
+  /* 星空 */
+  octx.fillStyle="#aebadd";
+  for(var i=0;i<80;i++){octx.globalAlpha=0.2+((i*29)%10)/20;octx.fillRect((i*173.3)%W,(i*117.7)%H,1.6,1.6);}
+  octx.globalAlpha=1;
+  function drawTraj(tr,color,width,upto){
+    octx.strokeStyle=color;octx.lineWidth=width;octx.beginPath();
+    var step=Math.max(1,Math.floor(tr.points.length/900));
+    for(var j=0;j<=upto;j+=step){
+      var s=proj(tr.points[j]);
+      if(j===0)octx.moveTo(s[0],s[1]);else octx.lineTo(s[0],s[1]);
+    }
+    octx.stroke();
+  }
+  drawTraj(traj,"rgba(87,199,255,0.28)",1.4,traj.points.length-1);   /* 全程淡影 */
+  if(state.pert)drawTraj(trajPert,"#ff9a4d",1.8,idx);
+  drawTraj(traj,"#57c7ff",2.2,idx);
+  /* 主天體（在視野內才畫） */
+  var sys=state.sys;
+  [[-mu,0,0,sys?sys.m1:"m₁","#ffd27a"],[1-mu,0,0,sys?sys.m2:"m₂","#9ad1ff"]].forEach(function(m){
+    if(Math.hypot(m[0]-center[0],m[1]-center[1])>o.viewR*1.35)return;
+    var s=proj(m);
+    octx.fillStyle=m[4];octx.beginPath();octx.arc(s[0],s[1],8,0,7);octx.fill();
+    octx.strokeStyle="#fff";octx.lineWidth=1.2;octx.stroke();
+    octx.fillStyle="#e8ecf8";octx.font="14px system-ui";octx.textAlign="center";
+    octx.fillText(m[3],s[0],s[1]+24);
+  });
+  /* L 點 */
+  var lp=proj([base.x,base.y,0]);
+  octx.strokeStyle="#ffb347";octx.lineWidth=2;octx.beginPath();
+  octx.moveTo(lp[0]-7,lp[1]);octx.lineTo(lp[0]+7,lp[1]);
+  octx.moveTo(lp[0],lp[1]-7);octx.lineTo(lp[0],lp[1]+7);octx.stroke();
+  octx.fillStyle="#ffb347";octx.font="bold 15px system-ui";octx.textAlign="left";
+  octx.fillText(o.point,lp[0]+10,lp[1]-8);
+  /* 太空船 */
+  var sc=proj(traj.points[idx]);
+  octx.fillStyle="#fff";octx.beginPath();octx.arc(sc[0],sc[1],4.5,0,7);octx.fill();
+  octx.strokeStyle="#57c7ff";octx.lineWidth=1.6;octx.stroke();
+  if(state.pert){
+    var sp=proj(trajPert.points[idx]);
+    octx.fillStyle="#ff9a4d";octx.beginPath();octx.arc(sp[0],sp[1],4,0,7);octx.fill();
+  }
+  /* 統計 */
+  var t=idx*traj.dt;
+  var daysPerTU=sys?sys.periodDays/(2*Math.PI):null;
+  var cur=traj.points[idx];
+  var sep=state.pert?Math.hypot(cur[0]-trajPert.points[idx][0],
+    cur[1]-trajPert.points[idx][1],cur[2]-trajPert.points[idx][2]):null;
+  var stats=[
+    ["時間 t",fmt(t,2),"TU"+(daysPerTU?"（≈"+fmt(t*daysPerTU,1)+" 天）":"")],
+    ["雅可比常數 C",fmt(traj.C0,6),""],
+    ["C 數值漂移（全程）",Math.abs(traj.C1-traj.C0).toExponential(1),""],
+    ["距 "+o.point,fmt(Math.hypot(cur[0]-base.x,cur[1]-base.y,cur[2]),4),
+      "（正規化"+(sys?"，≈"+fmtKm(Math.hypot(cur[0]-base.x,cur[1]-base.y,cur[2])*sys.distKm):"")+"）"],
+    ["z 高度",fmt(cur[2],4),""],
+    ["微擾分離距離",sep===null?"—":sep.toExponential(2),sep===null?"（勾選微擾開啟）":""]
+  ];
+  $("orbitStats").innerHTML=stats.map(function(s){
+    return '<div class="stat"><div class="k">'+s[0]+'</div><div class="v">'+s[1]+
+      ' <span class="u">'+s[2]+"</span></div></div>";
+  }).join("");
+}
+var lastTs=null;
+function frame(ts){
+  if(lastTs===null)lastTs=ts;
+  var dt=Math.min(0.05,(ts-lastTs)/1000);lastTs=ts;
+  if(traj){
+    if(state.playing){
+      state.phase+=dt/16;                 /* 全程約 16 秒 */
+      if(state.phase>1)state.phase=0;
+    }
+    var idx=Math.floor(state.phase*(traj.points.length-1));
+    drawOrbit(idx);
+  }
+  if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+}
+
+$("zVal").textContent=fmt(state.zScale,2);
+setSystem(SYSTEMS[0]);
+if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+
+window.__app={
+  MU_CRIT:MU_CRIT, SYSTEMS:SYSTEMS, ORBITS:ORBITS,
+  omega:omega, jacobi:jacobi, deriv:deriv, rk4Step:rk4Step, integrate:integrate,
+  collinearF:collinearF, lagrangePoints:lagrangePoints, hessian:hessian,
+  stability:stability, regime:regime,
+  getState:function(){return state;},
+  setMu:function(mu){state.mu=mu;state.sys=null;
+    var pts=lagrangePoints(mu);state.C=pts.L1.C-0.004;syncAll();}
+};
+</script>
+</body>
+</html>
